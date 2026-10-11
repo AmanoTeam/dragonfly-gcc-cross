@@ -138,14 +138,14 @@ jobs:
         source './tools/setup_toolchain.sh'
         
         if [[ '${{ matrix.target }}' = *'-linux-musl'* ]]; then
-            declare -r RAIDEN_TAG='gcc-15'
+            declare -r RAIDEN_TAG='gcc-16'
             declare -r RAIDEN_TARBALL='/tmp/toolchain.tar.xz'
             declare -r RAIDEN_URL="https://github.com/AmanoTeam/Raiden/releases/download/${RAIDEN_TAG}/x86_64-unknown-linux-gnu.tar.xz"
             
             curl --show-error --connect-timeout '10' --retry '15' --retry-all-errors --fail --silent --location --url "${RAIDEN_URL}" --output "${RAIDEN_TARBALL}"
             tar --directory="$(dirname "${RAIDEN_TARBALL}")" --extract --file="${RAIDEN_TARBALL}"
             
-            export RAIDEN_HOME='/tmp/raiden'
+            export RAIDEN_HOME='/tmp/musl-gcc-cross'
             export PATH="${RAIDEN_HOME}/bin:${PATH}"
             
             source "${RAIDEN_HOME}/build/autotools/${{ matrix.target }}.sh"
@@ -174,7 +174,7 @@ jobs:
             
             source "${LOKI_HOME}/build/autotools/${{ matrix.target }}.sh"
         elif [[ '${{ matrix.target }}' = *'-netbsd'* ]]; then
-            declare -r DAKINI_TAG='gcc-15'
+            declare -r DAKINI_TAG='gcc-16'
             declare -r DAKINI_TARBALL='/tmp/toolchain.tar.xz'
             declare -r DAKINI_URL="https://github.com/AmanoTeam/netbsd-gcc-cross/releases/download/${DAKINI_TAG}/x86_64-unknown-linux-gnu.tar.xz"
             
@@ -186,7 +186,7 @@ jobs:
             
             source "${DAKINI_HOME}/build/autotools/${{ matrix.target }}.sh"
         elif [[ '${{ matrix.target }}' = *'-dragonfly' ]]; then
-            # declare -r VENTI_TAG='gcc-15'
+            # declare -r VENTI_TAG='gcc-16'
             # declare -r VENTI_TARBALL='/tmp/toolchain.tar.xz'
             # declare -r VENTI_URL="https://github.com/AmanoTeam/dragonfly-gcc-cross/releases/download/${VENTI_TAG}/x86_64-unknown-linux-gnu.tar.xz"
             
