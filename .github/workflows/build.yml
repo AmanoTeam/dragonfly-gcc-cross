@@ -1,12 +1,21 @@
 name: Build
 
 on:
+  schedule:
+    - cron: '0 6 * * *'
   workflow_dispatch:
     branches:
         - '**'
   push:
     branches:
         - '**'
+
+permissions: write-all
+
+env:
+    VENTI_BUILD_DIRECTORY: /var/tmp
+    VENTI_BUILD_PARALLEL_LEVEL: 20
+    VENTI_RELEASE: 16
 
 jobs:
   native-build:
@@ -16,11 +25,28 @@ jobs:
     - uses: actions/checkout@main
       with:
         submodules: true
+    - name: Install required dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install build-essential autoconf libtool gperf
+    - name: Install CMake
+      run: |
+        declare -r CMAKE_TAG='nightly'
+        declare -r CMAKE_TARBALL='/var/tmp/toolchain.tar.xz'
+        declare -r CMAKE_URL="https://github.com/AmanoTeam/cmake-builds/releases/download/${CMAKE_TAG}/x86_64-unknown-linux-gnu.tar.xz"
+
+        curl --connect-timeout '10' --retry '15' --retry-all-errors --fail --silent --location --url "${CMAKE_URL}" --output "${CMAKE_TARBALL}"
+        tar --directory="$(dirname "${CMAKE_TARBALL}")" --extract --file="${CMAKE_TARBALL}"
+
+        export CMAKE_HOME='/var/tmp/cmake'
+        export PATH="${CMAKE_HOME}/bin:${PATH}"
+
+        echo "PATH=${PATH}" >> "${GITHUB_ENV}"
     - name: Check for cache
       id: check-cache
       uses: actions/cache@main
       with:
-        key: gcc-15
+        key: 'cache-${{ env.VENTI_RELEASE }}'
         lookup-only: true
         path: |
           /var/tmp/x86_64-linux-gnu.tar.xz
@@ -33,11 +59,11 @@ jobs:
       if: always()
       run: |
         declare logs=''
-        
+
         while read file; do
             logs+="${file} "
-        done <<< $(find "/var/tmp/"*"/build" -wholename '*/config.log')
-        
+        done <<< $(find "${VENTI_BUILD_DIRECTORY}/"*"/build" -wholename '*/config.log')
+
         tar --create --file=- ${logs} | xz --threads='0' --compress -9 > '/var/tmp/logs.tar.xz'
     - name: Upload logs
       if:  always()
@@ -51,26 +77,25 @@ jobs:
       if: ${{ steps.check-cache.outputs.cache-hit != 'true' }}
       run: |
         declare tarball_filename='/var/tmp/x86_64-linux-gnu.tar.xz'
-        tar --directory='/var/tmp' --create --file=- 'dragonfly-gcc-cross' | xz --threads='0' --compress -9 > "${tarball_filename}"
+        tar --directory='${{ env.VENTI_BUILD_DIRECTORY }}' --create --file=- 'dragonfly-gcc-cross' | xz --threads='0' --compress -9 > "${tarball_filename}"
         sha256sum "${tarball_filename}" | sed 's|/var/tmp/||' > "${tarball_filename}.sha256"
-    - name: Upload artifact
-      if: ${{ steps.check-cache.outputs.cache-hit != 'true' }}
-      uses: actions/upload-artifact@main
-      with:
-        name: native-toolchain
-        if-no-files-found: error
-        path: |
-          /var/tmp/x86_64-linux-gnu.tar.xz
-          /var/tmp/x86_64-linux-gnu.tar.xz.sha256
     - name: Cache artifact
       if: ${{ steps.check-cache.outputs.cache-hit != 'true' }}
       uses: actions/cache@main
       with:
-        key: gcc-15
+        key: 'cache-${{ env.VENTI_RELEASE }}'
         path: |
           /var/tmp/x86_64-linux-gnu.tar.xz
           /var/tmp/x86_64-linux-gnu.tar.xz.sha256
-  
+    - name: Upload artifact
+      uses: actions/upload-artifact@main
+      if: ${{ steps.check-cache.outputs.cache-hit != 'true' }}
+      with:
+        name: 'bootstrap'
+        if-no-files-found: error
+        path: |
+          /var/tmp/x86_64-linux-gnu.tar.xz
+
   cross-build:
     name: 'Cross build'
     needs: native-build
@@ -82,49 +107,65 @@ jobs:
           # macOS
           'aarch64-unknown-apple-darwin',
           'x86_64-unknown-apple-darwin',
-          
+
           # Linux (glibc)
           'x86_64-unknown-linux-gnu',
           'i386-unknown-linux-gnu',
           'arm-unknown-linux-gnueabi',
           'arm-unknown-linux-gnueabihf',
           'aarch64-unknown-linux-gnu',
-          
+
           # Linux (musl)
           'aarch64-unknown-linux-musl',
           'x86_64-unknown-linux-musl',
           'armv6-unknown-linux-musleabihf',
           'armv7-unknown-linux-musleabihf',
           'i386-unknown-linux-musl',
-          
+
           # FreeBSD
           'x86_64-unknown-freebsd',
           'aarch64-unknown-freebsd',
           'i386-unknown-freebsd',
-         
+
           # NetBSD
           'i386-unknown-netbsdelf',
           'x86_64-unknown-netbsd',
           'aarch64-unknown-netbsd',
-          
+
           # DragonFly BSD
           'x86_64-unknown-dragonfly',
-          
+
           # Android
           'x86_64-unknown-linux-android',
           'i686-unknown-linux-android21',
           'aarch64-unknown-linux-android',
-          'riscv64-unknown-linux-android',
           'armv7-unknown-linux-androideabi21',
         ]
     steps:
     - uses: actions/checkout@main
       with:
         submodules: true
+    - name: Install CMake
+      run: |
+        declare -r CMAKE_TAG='nightly'
+        declare -r CMAKE_TARBALL='/var/tmp/toolchain.tar.xz'
+        declare -r CMAKE_URL="https://github.com/AmanoTeam/cmake-builds/releases/download/${CMAKE_TAG}/x86_64-unknown-linux-gnu.tar.xz"
+
+        curl --connect-timeout '10' --retry '15' --retry-all-errors --fail --silent --location --url "${CMAKE_URL}" --output "${CMAKE_TARBALL}"
+        tar --directory="$(dirname "${CMAKE_TARBALL}")" --extract --file="${CMAKE_TARBALL}"
+
+        export CMAKE_HOME='/var/tmp/cmake'
+        export PATH="${CMAKE_HOME}/bin:${PATH}"
+
+        echo "PATH=${PATH}" >> "${GITHUB_ENV}"
+    - name: Install required dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install build-essential autoconf libtool gperf
     - name: Restore from cache
       uses: actions/cache@main
       with:
-        key: gcc-15
+        key: 'cache-${{ env.VENTI_RELEASE }}'
         fail-on-cache-miss: true
         path: |
           /var/tmp/x86_64-linux-gnu.tar.xz
@@ -136,78 +177,78 @@ jobs:
     - name: Cross-compile dragonfly-gcc-cross to ${{ matrix.target }}
       run: |
         source './tools/setup_toolchain.sh'
-        
+
         if [[ '${{ matrix.target }}' = *'-linux-musl'* ]]; then
             declare -r RAIDEN_TAG='gcc-16'
             declare -r RAIDEN_TARBALL='/var/tmp/toolchain.tar.xz'
             declare -r RAIDEN_URL="https://github.com/AmanoTeam/Raiden/releases/download/${RAIDEN_TAG}/x86_64-unknown-linux-gnu.tar.xz"
-            
+
             curl --show-error --connect-timeout '10' --retry '15' --retry-all-errors --fail --silent --location --url "${RAIDEN_URL}" --output "${RAIDEN_TARBALL}"
             tar --directory="$(dirname "${RAIDEN_TARBALL}")" --extract --file="${RAIDEN_TARBALL}"
-            
+
             export RAIDEN_HOME='/var/tmp/musl-gcc-cross'
             export PATH="${RAIDEN_HOME}/bin:${PATH}"
-            
+
             source "${RAIDEN_HOME}/build/autotools/${{ matrix.target }}.sh"
         elif [[ '${{ matrix.target }}' = *'-linux-gnu'* ]]; then
             declare -r OBGGCC_TAG='gcc-16'
             declare -r OBGGCC_TARBALL='/var/tmp/toolchain.tar.xz'
             declare -r OBGGCC_URL="https://github.com/AmanoTeam/obggcc/releases/download/${OBGGCC_TAG}/x86_64-unknown-linux-gnu.tar.xz"
-            
+
             curl --show-error --connect-timeout '10' --retry '15' --retry-all-errors --fail --silent --location --url "${OBGGCC_URL}" --output "${OBGGCC_TARBALL}"
             tar --directory="$(dirname "${OBGGCC_TARBALL}")" --extract --file="${OBGGCC_TARBALL}"
-            
+
             export OBGGCC_HOME='/var/tmp/obggcc'
             export PATH="${OBGGCC_HOME}/bin:${PATH}"
-            
+
             source "${OBGGCC_HOME}/build/autotools/${{ matrix.target }}.sh"
         elif [[ '${{ matrix.target }}' = *'-freebsd' ]]; then
             declare -r LOKI_TAG='gcc-16'
             declare -r LOKI_TARBALL='/var/tmp/toolchain.tar.xz'
             declare -r LOKI_URL="https://github.com/AmanoTeam/freebsd-gcc-cross/releases/download/${LOKI_TAG}/x86_64-unknown-linux-gnu.tar.xz"
-            
+
             curl --silent --connect-timeout '10' --retry '15' --retry-all-errors --fail --location --url "${LOKI_URL}" --output "${LOKI_TARBALL}"
             tar --directory="$(dirname "${LOKI_TARBALL}")" --extract --file="${LOKI_TARBALL}"
-            
+
             export LOKI_HOME='/var/tmp/freebsd-gcc-cross'
             export PATH="${LOKI_HOME}/bin:${PATH}"
-            
+
             source "${LOKI_HOME}/build/autotools/${{ matrix.target }}.sh"
         elif [[ '${{ matrix.target }}' = *'-netbsd'* ]]; then
             declare -r DAKINI_TAG='gcc-16'
             declare -r DAKINI_TARBALL='/var/tmp/toolchain.tar.xz'
             declare -r DAKINI_URL="https://github.com/AmanoTeam/netbsd-gcc-cross/releases/download/${DAKINI_TAG}/x86_64-unknown-linux-gnu.tar.xz"
-            
+
             curl --show-error --connect-timeout '10' --retry '15' --retry-all-errors --fail --silent --location --url "${DAKINI_URL}" --output "${DAKINI_TARBALL}"
             tar --directory="$(dirname "${DAKINI_TARBALL}")" --extract --file="${DAKINI_TARBALL}"
-            
+
             export DAKINI_HOME='/var/tmp/netbsd-gcc-cross'
             export PATH="${DAKINI_HOME}/bin:${PATH}"
-            
+
             source "${DAKINI_HOME}/build/autotools/${{ matrix.target }}.sh"
         elif [[ '${{ matrix.target }}' = *'-dragonfly' ]]; then
             # declare -r VENTI_TAG='gcc-16'
             # declare -r VENTI_TARBALL='/var/tmp/toolchain.tar.xz'
             # declare -r VENTI_URL="https://github.com/AmanoTeam/dragonfly-gcc-cross/releases/download/${VENTI_TAG}/x86_64-unknown-linux-gnu.tar.xz"
-            
+
             # curl --show-error --connect-timeout '10' --retry '15' --retry-all-errors --fail --silent --location --url "${VENTI_URL}" --output "${VENTI_TARBALL}"
             # tar --directory="$(dirname "${VENTI_TARBALL}")" --extract --file="${VENTI_TARBALL}"
-            
+
             # export VENTI_HOME='/var/tmp/dragonfly-gcc-cross'
             export PATH="${VENTI_HOME}/bin:${PATH}"
-            
+
             source "${VENTI_HOME}/build/autotools/${{ matrix.target }}.sh"
         elif [[ '${{ matrix.target }}' = *'-android'* ]]; then
             declare -r PINO_TAG='gcc-16'
             declare -r PINO_TARBALL='/var/tmp/toolchain.tar.xz'
             declare -r PINO_URL="https://github.com/AmanoTeam/android-gcc-cross/releases/download/${PINO_TAG}/x86_64-unknown-linux-gnu.tar.xz"
-            
+
             curl --show-error --connect-timeout '10' --retry '15' --retry-all-errors --fail --silent --location --url "${PINO_URL}" --output "${PINO_TARBALL}"
             tar --directory="$(dirname "${PINO_TARBALL}")" --extract --file="${PINO_TARBALL}"
-            
+
             export PINO_HOME='/var/tmp/android-gcc-cross'
             export PATH="${PINO_HOME}/bin:${PATH}"
-            
+
             source "${PINO_HOME}/build/autotools/${{ matrix.target }}.sh"
         elif [[ '${{ matrix.target }}' = *'-darwin' ]]; then
             curl \
@@ -216,23 +257,25 @@ jobs:
                 --fail \
                 --url 'https://raw.githubusercontent.com/AmanoTeam/darwin-clang-cross/refs/heads/master/main.sh' \
                     | bash -s -- install
-            
+
             export DARWIN_HOME='/var/tmp/darwin-clang-cross'
             export PATH="${DARWIN_HOME}/bin:${PATH}"
-            
+
             source "${DARWIN_HOME}/build/autotools/${{ matrix.target }}.sh"
         fi
-        
-        bash './build.sh' '${{ matrix.target }}'
+
+        echo "CROSS_COMPILE_TRIPLET=${CROSS_COMPILE_TRIPLET}" >> "${GITHUB_ENV}"
+
+        bash './build.sh' "${CROSS_COMPILE_TRIPLET}"
     - name: Create logs
       if: always()
       run: |
         declare logs=''
-        
+
         while read file; do
             logs+="${file} "
-        done <<< $(find "/var/tmp/"*"/build" -wholename '*/config.log')
-        
+        done <<< $(find "${VENTI_BUILD_DIRECTORY}/"*"/build" -wholename '*.log' -o -wholename '*.yaml' -o -wholename '*Makefile')
+
         tar --create --file=- ${logs} | xz --threads='0' --compress -9 > '/var/tmp/logs.tar.xz'
     - name: Upload logs
       if:  always()
@@ -244,17 +287,16 @@ jobs:
             /var/tmp/logs.tar.xz
     - name: Generate tarball
       run: |
-        declare tarball_filename='/var/tmp/${{ matrix.target }}.tar.xz'
-        tar --directory='/var/tmp' --create --file=- 'dragonfly-gcc-cross' | xz --threads='0' --compress -9 > "${tarball_filename}"
+        declare tarball_filename='/var/tmp/${{ env.CROSS_COMPILE_TRIPLET }}.tar.xz'
+        tar --directory='${{ env.VENTI_BUILD_DIRECTORY }}' --create --file=- 'dragonfly-gcc-cross' | xz --threads='0' --extreme --memlimit-compress='100%' --compress -9 > "${tarball_filename}"
         sha256sum "${tarball_filename}" | sed 's|/var/tmp/||' > "${tarball_filename}.sha256"
     - name: Upload artifact
       uses: actions/upload-artifact@main
       with:
-        name: ${{ matrix.target }}
+        name: ${{ env.CROSS_COMPILE_TRIPLET }}
         if-no-files-found: error
         path: |
-          /var/tmp/${{ matrix.target }}.tar.xz
-          /var/tmp/${{ matrix.target }}.tar.xz.sha256
+          /var/tmp/${{ env.CROSS_COMPILE_TRIPLET }}.*
 
   release:
     needs: cross-build
@@ -266,12 +308,12 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@master
         with:
-          tag_name: gcc-16
-          name: GCC 16
-          files: ./*/*-unknown-*.tar.xz*
+          tag_name: 'gcc-${{ env.VENTI_RELEASE }}'
+          name: 'GCC ${{ env.VENTI_RELEASE }}'
+          files: ./*/*-{unknown,apple}-*.tar.xz*
           draft: false
           prerelease: false
           fail_on_unmatched_files: true
-          body: "* Update to GCC 16"
+          body: "* Update to GCC ${{ env.VENTI_RELEASE }}"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -4,9 +4,9 @@ set -eu
 
 declare -r workdir="${PWD}"
 
-declare -r system_image='/tmp/dragonflybsd.iso'
-declare -r system_image_compressed='/tmp/dragonflybsd.iso.bz2'
-declare -r system_directory='/tmp/dragonflybsd'
+declare -r system_image='/var/tmp/dragonflybsd.iso'
+declare -r system_image_compressed='/var/tmp/dragonflybsd.iso.bz2'
+declare -r system_directory='/var/tmp/dragonflybsd'
 
 declare -r triplet='x86_64-unknown-dragonfly'
 
