@@ -56,8 +56,44 @@ declare -r zstd_directory="${build_directory}/zstd-dev"
 declare -r coreutils_tarball="${build_directory}/coreutils.tar.xz"
 declare -r coreutils_directory="${build_directory}/coreutils-9.12"
 
+declare -ra symlink_tools=(
+	'addr2line'
+	'ar'
+	'as'
+	'c++filt'
+	'cpp'
+	'elfedit'
+	'dwp'
+	'gcc-ar'
+	'gcc-nm'
+	'gcc-ranlib'
+	'gcov'
+	'gcov-dump'
+	'gcov-tool'
+	'gprof'
+	'gdb'
+	'gdb-add-index'
+	'gstack'
+	'ld'
+	'ld.bfd'
+	'ld.gold'
+	'lto-dump'
+	'nm'
+	'objcopy'
+	'objdump'
+	'ranlib'
+	'readelf'
+	'size'
+	'strings'
+	'strip'
+)
+
 declare ccflags='-w -O2 -ffunction-sections -fdata-sections'
 declare linkflags='-Xlinker -s'
+
+declare -r target_ccflags="${ccflags} ${linkflags}"
+declare -r target_linkflags="${linkflags}"
+
 
 declare -ra targets=(
 	'x86_64-unknown-dragonfly'
@@ -93,10 +129,14 @@ if [ "${build_type}" = 'native' ]; then
 	is_native='1'
 fi
 
+declare -r build="$("${workdir}/submodules/obggcc/tools/config.guess")"
+
 set +u
 
 if [ -z "${CROSS_COMPILE_TRIPLET}" ]; then
-	declare CROSS_COMPILE_TRIPLET=''
+	declare -r host="${build}"
+else
+	declare -r host="${CROSS_COMPILE_TRIPLET}"
 fi
 
 set -u
@@ -109,18 +149,10 @@ declare exe=''
 declare dll='.so'
 declare build_nz='1'
 
-if [[ "${CROSS_COMPILE_TRIPLET}" = *'-mingw32' ]]; then
+if [[ "${host}" = *'-mingw32' ]]; then
 	exe='.exe'
 	dll='.dll'
 	build_nz='0'
-fi
-
-declare -r build="$("${workdir}/submodules/obggcc/tools/config.guess")"
-
-if [ -z "${CROSS_COMPILE_TRIPLET}" ]; then
-	declare -r host="${build}"
-else
-	declare -r host="${CROSS_COMPILE_TRIPLET}"
 fi
 
 if [[ "${host}" = *'-linux-gnu' || "${host}" = *'-linux-musl' || "${host}" = *'-freebsd' ]]; then
@@ -281,14 +313,14 @@ if ! [ -f "${binutils_tarball}" ]; then
 		--extract \
 		--file="${binutils_tarball}"
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" = *'-darwin'* ]]; then
+	if [[ "${host}" = *'-darwin'* ]]; then
 		sed \
 			--in-place \
 			's/$$ORIGIN/@loader_path/g' \
 			"${workdir}/submodules/obggcc/patches/0001-Add-relative-RPATHs-to-binutils-host-tools.patch"
 	fi
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" = *'bsd'* ]] || [[ "${CROSS_COMPILE_TRIPLET}" = *'dragonfly' ]] then
+	if [[ "${host}" = *'bsd'* ]] || [[ "${host}" = *'dragonfly' ]] then
 		sed \
 			--in-place \
 			's/-Xlinker -rpath/-Xlinker -z -Xlinker origin -Xlinker -rpath/g' \
@@ -378,14 +410,14 @@ if ! [ -f "${gcc_tarball}" ]; then
 		--extract \
 		--file="${gcc_tarball}"
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" = *'-darwin'* ]]; then
+	if [[ "${host}" = *'-darwin'* ]]; then
 		sed \
 			--in-place \
 			's/$$ORIGIN/@loader_path/g' \
 			"${workdir}/submodules/obggcc/patches/gcc-16/0007-Add-relative-RPATHs-to-GCC-host-tools.patch"
 	fi
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" = *'bsd'* ]] || [[ "${CROSS_COMPILE_TRIPLET}" = *'dragonfly' ]] then
+	if [[ "${host}" = *'bsd'* ]] || [[ "${host}" = *'dragonfly' ]] then
 		sed \
 			--in-place \
 			's/-Xlinker -rpath/-Xlinker -z -Xlinker origin -Xlinker -rpath/g' \
@@ -446,12 +478,12 @@ cd "${gmp_directory}/build"
 
 declare disable_assembly='--disable-assembly'
 
-if [[ "${CROSS_COMPILE_TRIPLET}" != 'mips64el-'* ]]; then
+if [[ "${host}" != 'mips64el-'* ]]; then
 	disable_assembly=''
 fi
 
 ../configure \
-	--host="${CROSS_COMPILE_TRIPLET}" \
+	--host="${host}" \
 	--prefix="${toolchain_directory}" \
 	--enable-shared \
 	--disable-static \
@@ -468,7 +500,7 @@ make install
 cd "${mpfr_directory}/build"
 
 ../configure \
-	--host="${CROSS_COMPILE_TRIPLET}" \
+	--host="${host}" \
 	--prefix="${toolchain_directory}" \
 	--with-gmp="${toolchain_directory}" \
 	--enable-shared \
@@ -485,7 +517,7 @@ make install
 cd "${mpc_directory}/build"
 
 ../configure \
-	--host="${CROSS_COMPILE_TRIPLET}" \
+	--host="${host}" \
 	--prefix="${toolchain_directory}" \
 	--with-gmp="${toolchain_directory}" \
 	--enable-shared \
@@ -504,12 +536,12 @@ rm --force --recursive ./*
 
 declare isl_ldflags=''
 
-if [[ "${CROSS_COMPILE_TRIPLET}" != *'-darwin'* ]]; then
+if [[ "${host}" != *'-darwin'* ]]; then
 	isl_ldflags+=" -Xlinker -rpath-link -Xlinker ${toolchain_directory}/lib"
 fi
 
 ../configure \
-	--host="${CROSS_COMPILE_TRIPLET}" \
+	--host="${host}" \
 	--prefix="${toolchain_directory}" \
 	--with-gmp-prefix="${toolchain_directory}" \
 	--enable-shared \
@@ -555,7 +587,7 @@ rm --force --recursive ./*
 
 declare cmake_flags=''
 
-if [[ "${CROSS_COMPILE_TRIPLET}" = *'-darwin'* ]]; then
+if [[ "${host}" = *'-darwin'* ]]; then
 	cmake_flags+=' -DCMAKE_SYSTEM_NAME=Darwin'
 fi
 
@@ -580,19 +612,96 @@ chmod +x "${build_directory}/ln"
 
 export PATH="${build_directory}:${PATH}"
 
-if [[ "${CROSS_COMPILE_TRIPLET}" = 'arm'*'-android'* ]] || [[ "${CROSS_COMPILE_TRIPLET}" = 'i686-'*'-android'* ]] || [[ "${CROSS_COMPILE_TRIPLET}" = 'mipsel-'*'-android'* ]]; then
+if [[ "${host}" = 'arm'*'-android'* ]] || [[ "${host}" = 'i686-'*'-android'* ]] || [[ "${host}" = 'mipsel-'*'-android'* ]]; then
 	export \
 		ac_cv_func_fseeko='no' \
 		ac_cv_func_ftello='no'
 fi
 
-if [[ "${CROSS_COMPILE_TRIPLET}" = 'armv5'*'-android'* ]]; then
+if [[ "${host}" = 'armv5'*'-android'* ]]; then
 	export PINO_ARM_MODE='true'
 fi
 
-if [[ "${CROSS_COMPILE_TRIPLET}" = *'-haiku' ]]; then
+if [[ "${host}" = *'-haiku' ]]; then
 	export ac_cv_c_bigendian='no'
 fi
+
+[ -d "${binutils_directory}/build" ] || mkdir "${binutils_directory}/build"
+
+cd "${binutils_directory}/build"
+rm --force --recursive ./*
+
+../configure \
+	--host="${host}" \
+	--target="${targets[0]}" \
+	--enable-targets="$(IFS=,; echo "${targets[*]}")" \
+	--program-prefix= \
+	--prefix="${toolchain_directory}" \
+	--enable-gold \
+	--enable-ld \
+	--enable-lto \
+	--enable-separate-code \
+	--enable-rosegment \
+	--enable-relro \
+	--disable-default-execstack \
+	--enable-compressed-debug-sections='all' \
+	--enable-default-compressed-debug-sections-algorithm='zstd' \
+	--enable-64-bit-bfd \
+	--without-static-standard-libraries \
+	--with-sysroot="${toolchain_directory}/${targets[0]}" \
+	--with-zstd="${toolchain_directory}" \
+	--with-system-zlib \
+	--disable-werror \
+	CFLAGS="-I${toolchain_directory}/include ${ccflags}" \
+	CXXFLAGS="-I${toolchain_directory}/include ${ccflags}" \
+	LDFLAGS="-L${toolchain_directory}/lib ${linkflags}"
+
+make all --jobs="${max_jobs}"
+make install
+
+for triplet in "${targets[@]}"; do
+	for bin in "${symlink_tools[@]}"; do
+		ln \
+			--symbolic \
+			--relative \
+			--force \
+			"${toolchain_directory}/bin/${bin}${exe}" \
+			"${toolchain_directory}/bin/${triplet}-${bin}${exe}"
+	done
+
+	[ -d "${binutils_directory}/build" ] || mkdir "${binutils_directory}/build"
+
+	cd "${binutils_directory}/build"
+	rm --force --recursive ./*
+
+	../configure \
+		--host="${host}" \
+		--target="${triplet}" \
+		--prefix="${toolchain_directory}" \
+		--disable-binutils \
+		--disable-gold \
+		--disable-ld \
+		--disable-gprof \
+		--disable-gprofng \
+		--enable-separate-code \
+		--enable-rosegment \
+		--enable-relro \
+		--disable-default-execstack \
+		--enable-compressed-debug-sections='all' \
+		--enable-default-compressed-debug-sections-algorithm='zstd' \
+		--without-static-standard-libraries \
+		--with-sysroot="${toolchain_directory}/${triplet}" \
+		--with-zstd="${toolchain_directory}" \
+		--with-system-zlib \
+		CFLAGS="-I${toolchain_directory}/include ${ccflags}" \
+		CXXFLAGS="-I${toolchain_directory}/include ${ccflags}" \
+		LDFLAGS="-L${toolchain_directory}/lib ${linkflags}"
+
+	make all-gas --jobs="${max_jobs}"
+	make install-gas
+done
+
+unset OBGGCC_LTO
 
 for triplet in "${targets[@]}"; do
 	declare extra_configure_flags=''
@@ -600,50 +709,18 @@ for triplet in "${targets[@]}"; do
 	declare specs='%{!Qy: -Qn}'
 	
 	if ! (( is_native )); then
-		extra_configure_flags+=" --with-cross-host=${CROSS_COMPILE_TRIPLET}"
+		extra_configure_flags+=" --with-cross-host=${host}"
 		extra_configure_flags+=" --with-toolexeclibdir=${toolchain_directory}/${triplet}/lib/"
 	fi
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" != *'-darwin'* ]] && [[ "${CROSS_COMPILE_TRIPLET}" != *'-mingw32' ]]; then
+	if [[ "${host}" != *'-darwin'* ]] && [[ "${host}" != *'-mingw32' ]]; then
 		extra_configure_flags+=' --enable-host-bind-now'
 	fi
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" != *'-mingw32' ]]; then
+	if [[ "${host}" != *'-mingw32' ]]; then
 		extra_configure_flags+=' --enable-host-pie'
 		extra_configure_flags+=' --enable-host-shared'
 	fi
-	
-	[ -d "${binutils_directory}/build" ] || mkdir "${binutils_directory}/build"
-	
-	cd "${binutils_directory}/build"
-	rm --force --recursive ./*
-	
-	../configure \
-		--host="${CROSS_COMPILE_TRIPLET}" \
-		--target="${triplet}" \
-		--prefix="${toolchain_directory}" \
-		--disable-gold \
-		--enable-ld \
-		--enable-lto \
-		--enable-separate-code \
-		--enable-rosegment \
-		--enable-relro \
-		--enable-compressed-debug-sections='all' \
-		--enable-default-compressed-debug-sections-algorithm='zstd' \
-		--enable-64-bit-bfd \
-		--disable-default-execstack \
-		--with-sysroot="${toolchain_directory}/${triplet}" \
-		--with-zstd="${toolchain_directory}" \
-		--with-system-zlib \
-		--disable-werror \
-		--without-static-standard-libraries \
-		CFLAGS="-I${toolchain_directory}/include ${ccflags}" \
-		CXXFLAGS="-I${toolchain_directory}/include ${ccflags}" \
-		LDFLAGS="-L${toolchain_directory}/lib ${linkflags}"
-	
-	make all --jobs="${max_jobs}"
-	make install
-	unset OBGGCC_LTO
 	
 	cd "$(mktemp --directory)"
 	
@@ -677,7 +754,7 @@ for triplet in "${targets[@]}"; do
 	rm --force --recursive ./*
 	
 	../configure \
-		--host="${CROSS_COMPILE_TRIPLET}" \
+		--host="${host}" \
 		--target="${triplet}" \
 		--prefix="${toolchain_directory}" \
 		--with-linker-hash-style='gnu' \
@@ -733,7 +810,10 @@ for triplet in "${targets[@]}"; do
 	fi
 	
 	env ${args} make \
-		gcc_cv_objdump="${CROSS_COMPILE_TRIPLET}-objdump" \
+		CFLAGS_FOR_TARGET="${target_ccflags}" \
+		CXXFLAGS_FOR_TARGET="${target_ccflags}" \
+		LDFLAGS_FOR_TARGET="${target_linkflags}" \
+		gcc_cv_objdump="${host}-objdump" \
 		all --jobs="${max_jobs}"
 	env ${args} make install
 	
@@ -751,7 +831,7 @@ for triplet in "${targets[@]}"; do
 	
 	unlink './libgcc_s.so' && echo 'GROUP ( libgcc_s.so.1 -lgcc )' > './libgcc_s.so'
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" = *'-mingw32' ]]; then
+	if [[ "${host}" = *'-mingw32' ]]; then
 		cp \
 			"${toolchain_directory}/libexec/gcc/${triplet}/${gcc_major}/liblto_plugin${dll}" \
 			"${toolchain_directory}/lib/bfd-plugins"
@@ -764,14 +844,14 @@ for triplet in "${targets[@]}"; do
 			"${toolchain_directory}/lib/bfd-plugins"
 	fi
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" = *'-mingw32' ]]; then
+	if [[ "${host}" = *'-mingw32' ]]; then
 		unlink "${toolchain_directory}/bin/${triplet}-ld${exe}"
 		unlink "${toolchain_directory}/bin/${triplet}-c++${exe}"
 		cp "${toolchain_directory}/bin/${triplet}-ld.bfd${exe}" "${toolchain_directory}/bin/${triplet}-ld${exe}"
 		cp "${toolchain_directory}/bin/${triplet}-g++${exe}" "${toolchain_directory}/bin/${triplet}-c++${exe}"
 	fi
 
-	if [[ "${CROSS_COMPILE_TRIPLET}" = *'-mingw32' ]]; then
+	if [[ "${host}" = *'-mingw32' ]]; then
 		replace_symlinks "${toolchain_directory}/${triplet}" || true
 	fi
 done
@@ -796,7 +876,7 @@ fi
 cd "${workdir}"
 
 # Bundle both libstdc++ and libgcc within host tools
-if ! (( is_native )) && [[ "${CROSS_COMPILE_TRIPLET}" != *'-darwin'* ]]; then
+if ! (( is_native )) && [[ "${host}" != *'-darwin'* ]]; then
 	[ -d "${toolchain_directory}/lib" ] || mkdir "${toolchain_directory}/lib"
 	
 	declare soname=''
@@ -809,13 +889,13 @@ if ! (( is_native )) && [[ "${CROSS_COMPILE_TRIPLET}" != *'-darwin'* ]]; then
 		declare name=$(realpath $("${cc}" --print-file-name="libstdc++${dll}"))
 	fi
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" != *'-mingw32' ]]; then
+	if [[ "${host}" != *'-mingw32' ]]; then
 		soname=$("${readelf}" -d "${name}" | grep 'SONAME' | sed --regexp-extended 's/.+\[(.+)\]/\1/g')
 	fi
 	
 	cp "${name}" "${toolchain_directory}/lib/${soname}"
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" = *'-mingw32' ]]; then
+	if [[ "${host}" = *'-mingw32' ]]; then
 		cp "${name}" "${toolchain_directory}/bin/${soname}"
 	fi
 	
@@ -831,7 +911,7 @@ if ! (( is_native )) && [[ "${CROSS_COMPILE_TRIPLET}" != *'-darwin'* ]]; then
 		declare name=$(realpath $("${cc}" --print-file-name="libgcc_s${dll}"))
 	fi
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" = *'-mingw32' ]]; then
+	if [[ "${host}" = *'-mingw32' ]]; then
 		if ! [ -f "${name}" ]; then
 			declare name=$(realpath $("${cc}" --print-file-name="libgcc_s_seh${dll}"))
 		fi
@@ -841,39 +921,39 @@ if ! (( is_native )) && [[ "${CROSS_COMPILE_TRIPLET}" != *'-darwin'* ]]; then
 		fi
 	fi
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" != *'-mingw32' ]]; then
+	if [[ "${host}" != *'-mingw32' ]]; then
 		soname=$("${readelf}" -d "${name}" | grep 'SONAME' | sed --regexp-extended 's/.+\[(.+)\]/\1/g')
 	fi
 	
 	cp "${name}" "${toolchain_directory}/lib/${soname}"
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" = *'-mingw32' ]]; then
+	if [[ "${host}" = *'-mingw32' ]]; then
 		cp "${name}" "${toolchain_directory}/bin/${soname}"
 	fi
 	
 	# libatomic
 	declare name=$(realpath $("${cc}" --print-file-name="libatomic${dll}"))
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" != *'-mingw32' ]]; then
+	if [[ "${host}" != *'-mingw32' ]]; then
 		soname=$("${readelf}" -d "${name}" | grep 'SONAME' | sed --regexp-extended 's/.+\[(.+)\]/\1/g')
 	fi
 	
 	cp "${name}" "${toolchain_directory}/lib/${soname}"
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" = *'-mingw32' ]]; then
+	if [[ "${host}" = *'-mingw32' ]]; then
 		cp "${name}" "${toolchain_directory}/bin/${soname}"
 	fi
 	
 	declare name=$(realpath $("${cc}" --print-file-name="libiconv${dll}"))
 	
 	if [ -f "${name}" ]; then
-		if [[ "${CROSS_COMPILE_TRIPLET}" != *'-mingw32' ]]; then
+		if [[ "${host}" != *'-mingw32' ]]; then
 			soname=$("${readelf}" -d "${name}" | grep 'SONAME' | sed --regexp-extended 's/.+\[(.+)\]/\1/g')
 		fi
 		
 		cp "${name}" "${toolchain_directory}/lib/${soname}"
 		
-		if [[ "${CROSS_COMPILE_TRIPLET}" = *'-mingw32' ]]; then
+		if [[ "${host}" = *'-mingw32' ]]; then
 			cp "${name}" "${toolchain_directory}/bin/${soname}"
 		fi
 	fi
@@ -881,23 +961,23 @@ if ! (( is_native )) && [[ "${CROSS_COMPILE_TRIPLET}" != *'-darwin'* ]]; then
 	declare name=$(realpath $("${cc}" --print-file-name="libcharset${dll}"))
 	
 	if [ -f "${name}" ]; then
-		if [[ "${CROSS_COMPILE_TRIPLET}" != *'-mingw32' ]]; then
+		if [[ "${host}" != *'-mingw32' ]]; then
 			soname=$("${readelf}" -d "${name}" | grep 'SONAME' | sed --regexp-extended 's/.+\[(.+)\]/\1/g')
 		fi
 		
 		cp "${name}" "${toolchain_directory}/lib/${soname}"
 		
-		if [[ "${CROSS_COMPILE_TRIPLET}" = *'-mingw32' ]]; then
+		if [[ "${host}" = *'-mingw32' ]]; then
 			cp "${name}" "${toolchain_directory}/bin/${soname}"
 		fi
 	fi
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" = *'-mingw32' ]]; then
+	if [[ "${host}" = *'-mingw32' ]]; then
 		declare name=$(realpath $("${cc}" --print-file-name="libwinpthread${dll}"))
 		cp "${name}" "${toolchain_directory}/bin/${soname}"
 	fi
 	
-	if [[ "${CROSS_COMPILE_TRIPLET}" = *'-mingw32' ]]; then
+	if [[ "${host}" = *'-mingw32' ]]; then
 		for target in "${targets[@]}"; do
 			for source in "${toolchain_directory}/"{bin,lib}"/lib"*'.dll' "${toolchain_directory}/bin/zlib1.dll"; do
 				cp "${source}" "${toolchain_directory}/libexec/gcc/${target}/${gcc_major}"
@@ -920,7 +1000,7 @@ ln \
 	"${share_directory}/"* \
 	"${toolchain_directory}/build"
 
-if [[ "${CROSS_COMPILE_TRIPLET}" = *'-mingw32' ]]; then
+if [[ "${host}" = *'-mingw32' ]]; then
 	while read name; do
 		if [ -f "${name}" ]; then
 			chmod 644 "${name}"
